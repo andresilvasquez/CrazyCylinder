@@ -3,67 +3,70 @@ load "UMFPACK64"
 include "getARGV.idp"
 
 // ============================================================
-// PARAMETROS FISICOS
+// CONSOLE PARAMETERS
 // ============================================================
-real wr = getARGV("-wr", 0.033); // (0.033, 0.044, 0.066) 
-real rhoS = getARGV("-rhoS", 1030.0); 
-real vin = getARGV("-vin", 0.078);
-real mulabel = getARGV("-mulabel", 1.0);
-real R = 0.011;
-real w = 1.0 * wr;
-real dw = (2*R)/wr;
-real h = 4 * w;
-real xc = 0.5 * w + 0.2 * R;
-real yc = 0.75 * h;
-int meshSize = 50;
-real ratio = h / w;
-real mu = mulabel * 1.0e-3;
-real rhoF = 1000.0;
-real dt = 0.01;
-int  Tmax = 500;
-real eps = 1e-9;
-real hmin = R/20;
-real hmax = h/8;
-real l = 0.6;
-real Vl = 0;
-real Vx = 0;
-real g = 9.77;
-real s = 0.05 * wr; 
-real t = 0;
-int inside = 0;
-int[int] orderOut = [1,1,1,1,1,1]; 
+real w   = getARGV("-w",   0.066); // channel width: (0.033, 0.044, 0.066)
+real vin  = getARGV("-vin",  0.023); // inflow speed:(0.012 - 0.159)
+real mulabel = getARGV("-mulabel", 1.0); // viscosity: (1 5 20 40 70 100)
+real l       = getARGV("-l",       0.6); // thread lenght: (0.4, 0.5, 0.6, 0.7, 0.8)
+real displacement = getARGV("-displacement", 0.0); // transverse displacement: (0.1 0.15 0.2 0.25)
+real hmax = getARGV("-hmax", 80); // max mesh size: (20, 40, 80, 120, 160)
+real vtk = getARGV("-vtk", 0); // save vtk files: (0, 1)
 
 // ============================================================
-// MALLA
+// CONSTANT PARAMETERS
+// ============================================================
+real rhoS = 1030.0; // cylinder density
+real R       = 0.011; // cylinder radius
+real h       = 4 * w; // channel height
+real xc      = 0.5 * w + displacement * R; // cylinder initial x position
+real yc      = 0.75 * h; // cylinder initial y position
+int  meshSize = 50; // initial mesh size for the borders
+real ratio   = h / w; // aspect ratio of the channel
+real mu      = mulabel * 1.0e-3; // dynamic viscosity
+real rhoF    = 1000.0; // fluid density
+real dt      = 0.01; // initial time step
+int  Tmax    = 3; // maximum number of time steps
+real eps     = 1e-9; // tolerance for penalization terms
+real Vx      = 0; // tranverse cylinder initial velocity
+real g       = 9.77; // gravity acceleration in Bogota
+real t       = 0; // initial time
+real s = 0.05 * w; // needed by the inside flag
+int  inside  = 0; // flag to indicate if cylinder is near the channel walls
+bool meshError = false; // flag to indicate if mesh inversion occurred
+int[int] orderOut = [1,1,1,1,1,1]; // order of output for VTK files
+real xcInit = xc;   // initial x position of the cylinder for resetting in each repetition
+
+// ============================================================
+// MESH
 // ============================================================
 mesh Mesh;
 {
-    border w1(t=0.,1.){ x=w*t;   y=0.;    label=1; };
-    border w2(t=0.,1.){ x=w;     y=h*t;   label=2; };
-    border w3(t=0.,1.){ x=w-w*t; y=h;     label=3; };
-    border w4(t=0.,1.){ x=0.;    y=h-h*t; label=4; };
-    border c(t=0,2*pi){ x=xc+R*cos(t); y=yc+R*sin(t); label=5; };
+    border w1(t=0.,1.){ x=w*t;   y=0.;    label=1; } // bottom wall
+    border w2(t=0.,1.){ x=w;     y=h*t;   label=2; } // right wall
+    border w3(t=0.,1.){ x=w-w*t; y=h;     label=3; } // top wall
+    border w4(t=0.,1.){ x=0.;    y=h-h*t; label=4; } // left wall
+    border c(t=0,2*pi){ x=xc+R*cos(t); y=yc+R*sin(t); label=5; } // cylinder boundary
     Mesh = buildmesh(w1(meshSize) + w2(ratio*meshSize) + w3(meshSize)
                    + w4(ratio*meshSize) + c(meshSize));
 }
-//plot(Mesh, wait=true);
 
 // ============================================================
-// ESPACIOS SEPARADOS
+// FE SPACES
 // ============================================================
-fespace Vh(Mesh, P2);
-fespace Ph(Mesh, P1);
-fespace Sh(Mesh, P1);
-fespace Dh(Mesh, P1);
+fespace Vh(Mesh, P2); // velocity space
+fespace Ph(Mesh, P1); // pressure space
+fespace Sh(Mesh, P1); // (inside/outside) cylinder space 
+fespace Dh(Mesh, P1); // displacement space
 
 Vh ux, uy, vx, vy, uxOld, uyOld, umag, uxInterpolated, uyInterpolated;
 Ph p, q;
 Sh chiB, rho;
 Dh dmesh, vdmesh, umeshx;
-umeshx = 0;  
+umeshx = 0;
 
 // ============================================================
-// STOKES COMO CONDICION INICIAL
+// INITIAL STOKES + ADAPTMESH (only once, before the repetitions)
 // ============================================================
 macro Ddu(a,b,c,d) (
     2*dx(a)*dx(c) + 2*dy(b)*dy(d)
@@ -87,140 +90,238 @@ p[] -= pMedia;
 umag = sqrt(ux^2 + uy^2);
 
 Mesh = adaptmesh(Mesh,
-                     umag, p,           // campos guia para el refinamiento
-                     err    = 0.05,     // tolerancia de error (mas bajo = mas fino) (0.01)
-                     hmin   = R/50,     // tamano minimo elemento
-                     hmax   = h/10,     // tamano maximo de elemento
-                     ratio  = 1.5,      // suavidad creo (1.2)
-                     nbvx   = 100000    // max numero de vertices
-                    );
-//plot(Mesh);
+                 umag, p,
+                 err   = 0.05,
+                 hmin  = R/50,
+                 hmax  = h/hmax,
+                 ratio = 1.5);
 
 ux = ux; uy = uy; p = p;
-
 Stokes;
-cout << "Stokes resuelto. Vin=" << vin 
-     << "; dt=" << dt 
+pMedia = int2d(Mesh)(p) / int2d(Mesh)(1.0);
+p[] -= pMedia;
+
+cout << "Stokes solved. Vin=" << vin
+     << "; w=" << w
      << "; rhoS=" << rhoS
      << "; N=" << meshSize
      << "; Tmax=" << Tmax << endl;
 
-string outputFileName = dw + "_" + rhoS + "_" + vin + "_" + mulabel + "_" + l + ".txt";
-string vtkDir = dw + "_" + rhoS + "_" + vin + "_" + mulabel + "_" + l;
-
-system("mkdir -p " + vtkDir);
-
-ofstream out(outputFileName);
-out << "t x vx" << endl;
+// save mesh for later use in repetitions
+savemesh(Mesh, "/tmp/adaptedMesh.msh");
+real[int] uxStokes = ux[];
+real[int] uyStokes = uy[];
+real[int] pStokes  = p[];
 
 // ============================================================
-// CAMPOS INICIALES
+// FILE OUTPUT CONFIGURATION
 // ============================================================
-chiB = ( (x-xc)^2+(y-yc)^2 <= R^2 ) ? 1.0 : 0.0;
-rho  = rhoF*(1.0-chiB) + rhoS*chiB;
+
+// ── Configuration type (priority: natfreq > vtk > mesh > l > regular) ──
+bool isNat  = (abs(displacement) > 1e-9);
+bool isVtk  = (!isNat && vtk == 1);
+bool isMesh = (!isNat && !isVtk && abs(hmax - 80) > 1e-9);
+bool isL    = (!isNat && !isVtk && !isMesh && abs(l - 0.6) > 1e-9);
+bool single = (isNat || isVtk);         // one run, no m in the file name
+
+string dir, base;
+if      (isNat)  { dir = "natFreq";         base = w + "_" + displacement; }
+else if (isVtk)  { dir = "vtk";             base = w + "_" + vin + "_" + mulabel; }
+else if (isMesh) { dir = "meshConvergence"; base = w + "_" + hmax; }
+else if (isL)    { dir = "lSensitivity";    base = w + "_" + l; }
+else             { dir = "sweep";           base = w + "_" + vin + "_" + mulabel; }
+
+string outDir = "../data/rawSim/" + dir;
+string vtkDir = outDir + "/" + base;
+system("mkdir -p " + outDir);
+if (isVtk) {                            // vtk: folder w_vin_mulabel with txt + vtu inside
+    system("mkdir -p " + vtkDir);
+}
+
+// natural frequency: zero initial field and no inflow (after the Stokes setup)
+if (isNat) {
+    vin = 0;
+    uxStokes = 0; uyStokes = 0; pStokes = 0;
+}
+
+// first repetition number
+int mStart = 1;
+int mEnd   = 1;
+if (!single) {
+    int found = 0;
+    for (int mi = 1; mi <= 100; mi++) {
+        int exists = system("test -f " + outDir + "/" + base + "_" + mi + ".txt");
+        if (exists == 0) found = mi;
+        else break;
+    }
+    mStart = found + 1;
+    mEnd   = mStart + 1;
+    if (found > 0)
+        cout << "Found " << found << " previous files. "
+             << "Starting from m=" << mStart << endl;
+}
 
 // ============================================================
-// BUCLE TEMPORAL
+// LOOP OVER REPETITIONS
 // ============================================================
-for (int n = 0; n < Tmax; n++) {
+for (int m = mStart; m <= mEnd; m++) {
 
-    uxOld = ux;
-    uyOld = uy;
-    umag  = sqrt(ux^2+uy^2);
+    cout << "========== Repetition m=" << m << " ==========" << endl;
 
-    real Co = umag[].max * dt / hTriangle;
+    // ── Restore Mesh and Stokes Solution ───────────────────
+    Mesh = readmesh("/tmp/adaptedMesh.msh");
+    ux[] = uxStokes;
+    uy[] = uyStokes;
+    p[]  = pStokes;
 
-    t += dt;
+    // ── Random Perturbation: 1% of vin in ux and uy ────────
+    randinit(m * 99991 + 12345);
+    for (int i = 0; i < ux[].n; i++)
+        ux[][i] += vin * 0.01 * (2.0*randreal1() - 1.0);
+    for (int i = 0; i < uy[].n; i++)
+        uy[][i] += vin * 0.01 * (2.0*randreal1() - 1.0);
 
-    real fxResorte = -rhoS * g * (xc - w/2.0) / l;
+    // ── Reset physical variables ───────────────────────────
+    xc        = xcInit;
+    Vx        = 0.0;
+    t         = 0.0;
+    dt        = 0.01;
+    inside    = 0;
+    meshError = false;
+    umeshx    = 0;
 
-    problem NavierStokes([ux, uy, p], [vx, vy, q], solver=UMFPACK)
-        =   int2d(Mesh)( (rho/dt)*(ux*vx+uy*vy) )
-        +   int2d(Mesh)( mu*Ddu(ux,uy,vx,vy) )
-        +   int2d(Mesh)( (mu/eps)*chiB*Ddu(ux,uy,vx,vy) )
-        +   int2d(Mesh)( (1.0/eps)*chiB*uy*vy )
-        -   int2d(Mesh)( p*(dx(vx)+dy(vy)) )
-        -   int2d(Mesh)( q*(dx(ux)+dy(uy)) )
-        +   int2d(Mesh)( 1e-10*p*q )
-        -   int2d(Mesh)( (rho/dt)*(
-                convect([uxOld-umeshx, uyOld], -dt, uxOld)*vx
-              + convect([uxOld-umeshx, uyOld], -dt, uyOld)*vy ))
-        + int2d(Mesh)( chiB * fxResorte * vx ) 
-        +   on(1, ux=0, uy=-vin)
-        +   on(2, ux=0, uy=-vin)
-        +   on(3, ux=0, uy=-vin)
-        +   on(4, ux=0, uy=-vin);
-
-    NavierStokes;
-
-    // Corregir media de presion — p es Ph escalar, operacion directa
-    real pMed = int2d(Mesh)(p) / int2d(Mesh)(1.0);
-    p[] -= pMed;
-
-    // Posicion del cilindro
-    real areaB = int2d(Mesh)(chiB);
-    real Vl    = int2d(Mesh)(ux*chiB) / areaB;
-    
-
-    real Fhidro = int1d(Mesh, 5)(
-        (- p + 2*mu*dx(ux))*(x-xc)/R
-        + mu*(dy(ux)+dx(uy))*(y-yc)/R
-        );
-    Vx += Fhidro*dt;
-
-    xc = xc + dt*Vx;
-
-    out << t << " " << xc << " " << Vx << endl;
-
-    varf vPoisson(dmesh, vdmesh)
-        =   int2d(Mesh)( dx(dmesh)*dx(vdmesh) + dy(dmesh)*dy(vdmesh) )
-        +   on(5, dmesh=Vx*dt)
-        +   on(1,2,3,4, dmesh=0);
-    
-    matrix PoissonMat = vPoisson(Dh, Dh);
-    set(PoissonMat, solver=UMFPACK);
-    real[int] PoissonRHS = vPoisson(0, Dh);
-    dmesh[] = PoissonMat^-1 * PoissonRHS;
-
-    umeshx = dmesh / dt;
-
-    Mesh = movemesh(Mesh, [x + dmesh, y]);
-
-    chiB = ( (x-xc)^2+(y-yc)^2 < (1.0 * R)^2 ) ? 1.0 : 0.0;
+    chiB = ((x-xc)^2+(y-yc)^2 <= R^2) ? 1.0 : 0.0;
     rho  = rhoF*(1.0-chiB) + rhoS*chiB;
 
-    ux = ux;    uy = uy;    p  = p;
-    uxOld = uxOld; uyOld = uyOld;
-    umeshx = umeshx; dmesh = dmesh;
+    // ── Detection of oscillations ────────────────────────────
+    int  signChanges = 0;
+    real VxPrev      = 0.0;
+    int  maxSteps    = Tmax;
+    bool extended    = false;
 
-    inside = ((xc-R) < 1.5*s || (xc+R) > (w-1.5*s)) ? 1.0 : 0.0;
+    // ── Output file ────────────────────────────────────
+    string fname = outDir + "/" + base + ".txt";
+    if (!single) fname = outDir + "/" + base + "_" + m + ".txt";
+    ofstream outRun(fname);
+    outRun << "t x vx" << endl;
 
-    if (n > 0) {
-        real divErr = sqrt(int2d(Mesh)((dx(ux)+dy(uy))^2));
-        real uNorm  = sqrt(int2d(Mesh)(ux^2+uy^2));
-        if (inside == 1.0) {
-            dt = 0.2 * hTriangle / (umag[].max + 1e-10);  // CFL = 0.8
-        } else {
-            dt = 0.5 * hTriangle / (umag[].max + 1e-10);  // CFL = 0.8
+    // ── Temporal loop ───────────────────────────────────────
+    for (int n = 0; n < maxSteps; n++) {
+
+        uxOld = ux;
+        uyOld = uy;
+        umag  = sqrt(ux^2 + uy^2);
+
+        t += dt;
+
+        real fxResorte = - rhoS * g * (xc - w/2.0) / l;
+
+        problem NavierStokes([ux, uy, p], [vx, vy, q], solver=UMFPACK)
+            =   int2d(Mesh)( (rho/dt)*(ux*vx+uy*vy) )
+            +   int2d(Mesh)( mu*Ddu(ux,uy,vx,vy) )
+            +   int2d(Mesh)( (mu/eps)*chiB*Ddu(ux,uy,vx,vy) )
+            +   int2d(Mesh)( (1.0/eps)*chiB*uy*vy )
+            -   int2d(Mesh)( p*(dx(vx)+dy(vy)) )
+            -   int2d(Mesh)( q*(dx(ux)+dy(uy)) )
+            +   int2d(Mesh)( 1e-10*p*q )
+            -   int2d(Mesh)( (rho/dt)*(
+                    convect([uxOld-umeshx, uyOld], -dt, uxOld)*vx
+                  + convect([uxOld-umeshx, uyOld], -dt, uyOld)*vy ))
+            +   int2d(Mesh)( chiB * fxResorte * vx )
+            +   on(1, ux=0, uy=-vin)
+            +   on(2, ux=0, uy=-vin)
+            +   on(3, ux=0, uy=-vin)
+            +   on(4, ux=0, uy=-vin);
+
+        NavierStokes;
+
+        real pMed = int2d(Mesh)(p) / int2d(Mesh)(1.0);
+        p[] -= pMed;
+
+        real Fhidro = int1d(Mesh, 5)(
+            (-p + 2*mu*dx(ux))*(x-xc)/R
+            + mu*(dy(ux)+dx(uy))*(y-yc)/R
+            );
+        Vx += Fhidro * dt;
+        xc  = xc + dt * Vx;
+
+        outRun << t << " " << xc << " " << Vx << endl;
+
+        // ── Sign change detection ────────────────────────────
+        if (VxPrev * Vx < 0.0) signChanges++;
+        VxPrev = Vx;
+
+        // ── Move mesh ──────────────────────────────────────
+        varf vPoisson(dmesh, vdmesh)
+            =   int2d(Mesh)( dx(dmesh)*dx(vdmesh) + dy(dmesh)*dy(vdmesh) )
+            +   on(5, dmesh=Vx*dt)
+            +   on(1,2,3,4, dmesh=0);
+
+        matrix PoissonMat = vPoisson(Dh, Dh);
+        set(PoissonMat, solver=UMFPACK);
+        real[int] PoissonRHS = vPoisson(0, Dh);
+        dmesh[] = PoissonMat^-1 * PoissonRHS;
+
+        if (Mesh.nv <= 0 || checkmovemesh(Mesh, [x+dmesh, y]) <= 0) {
+            cout << "WARNING: inverted triangles n=" << n
+                 << " m=" << m << ". Saving and proceeding to next repetition." << endl;
+            meshError = true;
+            break;   // skip oscillation check
         }
-        dt = min(dt, 0.1);
-        dt = max(dt, 1e-5);
+
+        umeshx = dmesh / dt;
+        Mesh   = movemesh(Mesh, [x+dmesh, y]);
+
+        chiB = ((x-xc)^2+(y-yc)^2 < R^2) ? 1.0 : 0.0;
+        rho  = rhoF*(1.0-chiB) + rhoS*chiB;
+
+        ux = ux; uy = uy; p = p;
+        uxOld = uxOld; uyOld = uyOld;
+        umeshx = umeshx; dmesh = dmesh;
+
+        inside = ((xc-R) < 1.5*s || (xc+R) > (w-1.5*s)) ? 1 : 0;
+
+        real hTri = int2d(Mesh)(hTriangle) / int2d(Mesh)(1.0);
+        if (n > 0) {
+            if (inside == 1)
+                dt = 0.2 * hTri / (umag[].max + 1e-10);
+            else
+                dt = 0.5 * hTri / (umag[].max + 1e-10);
+            dt = min(dt, 0.1);
+            dt = max(dt, 1e-5);
+        }
+
+        cout << "m=" << m
+             << "  n=" << n
+             << "  xc/w=" << xc/w
+             << "  Vx=" << Vx
+             << "  signs=" << signChanges
+             << "  dt=" << dt
+             << "  inside=" << inside << endl;
+
+        // ── Check at the end of the first Tmax steps ──────
+        if (n == Tmax - 1 && !extended) {
+            extended = true;
+            if (signChanges < 8) {
+                maxSteps += 0; //Tmax;
+                cout << "  m=" << m << ": only " << signChanges
+                     << " sign changes extending 500 steps." << endl;
+            }
+        }
+
+        if (isVtk) {
+            savevtk(vtkDir + "/n_" + n + ".vtu", Mesh, ux, uy, dmesh,
+                    [ux, uy, 0], p, chiB,
+                    dataname="ux uy d velocity pressure cylinder",
+                    order=orderOut);
+        }
     }
 
-    cout << "n=" << n
-         << "  xc/w=" << xc/w
-         << "  Vx=" << Vx
-         << "  Vl=" << Vl 
-         << "  Fg=" << fxResorte 
-         << "  Co=" << Co
-         << " dt=" << dt 
-         << " inside=" << inside << endl;
-//         << "  nv=" << Mesh.nv
-//         << "  div/u=" << divErr*w/uNorm << endl;
-
-    savevtk(vtkDir + "/test_"+n+".vtu", Mesh, ux, uy, dmesh,
-            [ux, uy, 0], p, chiB,
-            dataname="ux uy d velocity pressure cylinder",
-            order=orderOut);
-
+    if (meshError)
+        cout << "m=" << m << " collision detected. Saved: " << fname << endl;
+    else
+        cout << "m=" << m << " completed (" << signChanges
+             << " sign changes). Saved: " << fname << endl;
 }
+
+cout << "All repetitions completed." << endl;
