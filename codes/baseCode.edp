@@ -26,7 +26,7 @@ real ratio   = h / w; // aspect ratio of the channel
 real mu      = mulabel * 1.0e-3; // dynamic viscosity
 real rhoF    = 1000.0; // fluid density
 real dt      = 0.01; // initial time step
-int  Tmax    = 3; // maximum number of time steps
+int  Tmax    = 500; // maximum number of time steps
 real eps     = 1e-9; // tolerance for penalization terms
 real Vx      = 0; // tranverse cylinder initial velocity
 real g       = 9.77; // gravity acceleration in Bogota
@@ -303,7 +303,7 @@ for (int m = mStart; m <= mEnd; m++) {
         if (n == Tmax - 1 && !extended) {
             extended = true;
             if (signChanges < 8) {
-                maxSteps += 0; //Tmax;
+                maxSteps += Tmax;
                 cout << "  m=" << m << ": only " << signChanges
                      << " sign changes extending 500 steps." << endl;
             }

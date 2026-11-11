@@ -39,16 +39,28 @@ done
 # ============================================================
 # MU SENSITIVITY (w=0.066), mulabel=1 already covered above
 # ============================================================
-for vin in 0.023 0.078; do
+for vin in 0.022 0.066; do
     for mulabel in 2 5 10 20 50 100 200; do
         run 0.066 $vin $mulabel
     done
 done
 
 # ============================================================
+# MU SENSITIVITY (Ur=5), mulabel=1 already covered above
+# ============================================================
+for mulabel in 2 5 10 20 50 100 200; do
+    run 0.044 0.025 $mulabel
+done
+
+for mulabel in 2 5 10 20 50 100 200; do
+    run 0.066 0.029 $mulabel
+done
+
+
+# ============================================================
 # MU SENSITIVITY, Reynolds-equivalent: mulabel=1 and vin/mulabel
 # ============================================================
-for vin in 0.023 0.078; do
+for vin in 0.022 0.066; do
     for k in 2 5 10 20 50 100 200; do
         vin_eq=$(awk -v v=$vin -v k=$k 'BEGIN{printf "%.6g", v/k}')
         run 0.066 $vin_eq 1
