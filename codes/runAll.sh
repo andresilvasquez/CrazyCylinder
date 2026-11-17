@@ -4,7 +4,7 @@
 
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 LOG="runAll.log"
-SCRIPTS="sweep.sh lSensitivity.sh natFreq.sh meshConvergence.sh"
+SCRIPTS="dynamicSweep.sh viscoSweep.sh lSensitivity.sh natFreq.sh"
 
 echo "Start runAll: $(date)" | tee -a $LOG
 

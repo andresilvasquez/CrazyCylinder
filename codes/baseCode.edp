@@ -103,8 +103,7 @@ p[] -= pMedia;
 
 cout << "Stokes solved. Vin=" << vin
      << "; w=" << w
-     << "; rhoS=" << rhoS
-     << "; N=" << meshSize
+     << "; mulabel=" << mulabel
      << "; Tmax=" << Tmax << endl;
 
 // save mesh for later use in repetitions
@@ -125,7 +124,7 @@ bool isL    = (!isNat && !isVtk && !isMesh && abs(l - 0.6) > 1e-9);
 bool single = (isNat || isVtk);         // one run, no m in the file name
 
 string dir, base;
-if      (isNat)  { dir = "natFreq";         base = w + "_" + displacement; }
+if      (isNat)  { dir = "natFreq";         base = w + "_" + mulabel + "_" + displacement; }
 else if (isVtk)  { dir = "vtk";             base = w + "_" + vin + "_" + mulabel; }
 else if (isMesh) { dir = "meshConvergence"; base = w + "_" + hmax; }
 else if (isL)    { dir = "lSensitivity";    base = w + "_" + l; }
@@ -141,6 +140,7 @@ if (isVtk) {                            // vtk: folder w_vin_mulabel with txt + 
 // natural frequency: zero initial field and no inflow (after the Stokes setup)
 if (isNat) {
     vin = 0;
+    Tmax = 100;
     uxStokes = 0; uyStokes = 0; pStokes = 0;
 }
 
@@ -175,7 +175,7 @@ for (int m = mStart; m <= mEnd; m++) {
     p[]  = pStokes;
 
     // ── Random Perturbation: 1% of vin in ux and uy ────────
-    randinit(m * 99991 + 12345);
+    randinit(m * 412309); // seed for reproducibility
     for (int i = 0; i < ux[].n; i++)
         ux[][i] += vin * 0.01 * (2.0*randreal1() - 1.0);
     for (int i = 0; i < uy[].n; i++)
