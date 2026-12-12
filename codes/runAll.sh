@@ -1,20 +1,39 @@
+
 #!/bin/bash
-# runAll.sh: generate all simulation data, in order
-# sweep.sh must go first: lSensitivity.sh and meshConvergence.sh copy files from it.
+# runAll.sh [part]
+# Runs all simulation sweeps, optionally restricted to one partition.
+
+set -o pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
-LOG="runAll.log"
-SCRIPTS="dynamicSweep.sh viscoSweep.sh lSensitivity.sh natFreq.sh"
 
-echo "Start runAll: $(date)" | tee -a $LOG
+PART=${1:-}
+LOG="runAll_${PART:-all}.log"
 
-for s in $SCRIPTS; do
-    echo "===== $s: $(date) =====" | tee -a $LOG
-    bash "$s"
-    if [ $? -ne 0 ]; then
-        echo "ERROR: $s failed, aborting" | tee -a $LOG
+SCRIPTS=(
+    dynamicSweep.sh
+    viscousSweep.sh
+    lSensitivity.sh
+    natFreq.sh
+    meshConvergence.sh
+    copyDefaults.sh
+)
+
+# Validate PART
+if [ -n "$PART" ] && { ! [[ "$PART" =~ ^[0-9]+$ ]] || [ "$PART" -lt 1 ] || [ "$PART" -gt 6 ]; }; then
+    echo "ERROR: PART must be an integer between 1 and 6."
+    exit 1
+fi
+
+echo "Start runAll (part=${PART:-all}): $(date)" | tee -a "$LOG"
+
+for script in "${SCRIPTS[@]}"; do
+    echo "===== $script: $(date) =====" | tee -a "$LOG"
+
+    if ! bash "$script" "$PART" 2>&1 | tee -a "$LOG"; then
+        echo "ERROR: $script failed. Aborting." | tee -a "$LOG"
         exit 1
     fi
 done
 
-echo "runAll complete: $(date)" | tee -a $LOG
+echo "runAll complete: $(date)" | tee -a "$LOG"

@@ -12,6 +12,7 @@ real l       = getARGV("-l",       0.6); // thread lenght: (0.4, 0.5, 0.6, 0.7, 
 real displacement = getARGV("-displacement", 0.0); // transverse displacement: (0.1 0.15 0.2 0.25)
 real hmax = getARGV("-hmax", 80); // max mesh size: (20, 40, 80, 120, 160)
 real vtk = getARGV("-vtk", 0); // save vtk files: (0, 1)
+real isVisc = getARGV("-isVisc", 0); // viscous sweep: (0, 1)
 
 // ============================================================
 // CONSTANT PARAMETERS
@@ -26,7 +27,7 @@ real ratio   = h / w; // aspect ratio of the channel
 real mu      = mulabel * 1.0e-3; // dynamic viscosity
 real rhoF    = 1000.0; // fluid density
 real dt      = 0.01; // initial time step
-int  Tmax    = 500; // maximum number of time steps
+int  Tmax    = 2; // maximum number of time steps
 real eps     = 1e-9; // tolerance for penalization terms
 real Vx      = 0; // tranverse cylinder initial velocity
 real g       = 9.77; // gravity acceleration in Bogota
@@ -118,17 +119,20 @@ real[int] pStokes  = p[];
 
 // ── Configuration type (priority: natfreq > vtk > mesh > l > regular) ──
 bool isNat  = (abs(displacement) > 1e-9);
-bool isVtk  = (!isNat && vtk == 1);
-bool isMesh = (!isNat && !isVtk && abs(hmax - 80) > 1e-9);
-bool isL    = (!isNat && !isVtk && !isMesh && abs(l - 0.6) > 1e-9);
-bool single = (isNat || isVtk);         // one run, no m in the file name
+bool isMesh = (abs(hmax - 80) > 1e-9);
+bool isUnconfined = (abs(w - 0.220) < 1e-9 && !isNat);
+bool isVtk  = (!isMesh && !isNat && vtk == 1);
+bool isL    = (!isMesh && !isNat && !isVtk && abs(l - 0.6) > 1e-9);
+bool single = (isNat || isVtk || isMesh);
 
 string dir, base;
-if      (isNat)  { dir = "natFreq";         base = w + "_" + mulabel + "_" + displacement; }
+if      (isMesh) { dir = "meshConvergence"; base = w + "_" + hmax + "_" + mulabel + "_" + displacement; }
+else if (isNat)  { dir = "natFreq";         base = w + "_" + mulabel + "_" + displacement; }
 else if (isVtk)  { dir = "vtk";             base = w + "_" + vin + "_" + mulabel; }
-else if (isMesh) { dir = "meshConvergence"; base = w + "_" + hmax; }
 else if (isL)    { dir = "lSensitivity";    base = w + "_" + l; }
-else             { dir = "sweep";           base = w + "_" + vin + "_" + mulabel; }
+else if (isVisc) { dir = "viscousSweep";    base = w + "_" + vin + "_" + mulabel; }
+else if (isUnconfined) { dir = "unconfinedDynamicSweep";      base = w + "_" + vin + "_" + mulabel; }
+else             { dir = "dynamicSweep";           base = w + "_" + vin + "_" + mulabel; }
 
 string outDir = "../data/rawSim/" + dir;
 string vtkDir = outDir + "/" + base;
@@ -140,7 +144,7 @@ if (isVtk) {                            // vtk: folder w_vin_mulabel with txt + 
 // natural frequency: zero initial field and no inflow (after the Stokes setup)
 if (isNat) {
     vin = 0;
-    Tmax = 100;
+    Tmax = 2;
     uxStokes = 0; uyStokes = 0; pStokes = 0;
 }
 
@@ -228,7 +232,6 @@ for (int m = mStart; m <= mEnd; m++) {
                     convect([uxOld-umeshx, uyOld], -dt, uxOld)*vx
                   + convect([uxOld-umeshx, uyOld], -dt, uyOld)*vy ))
             +   int2d(Mesh)( chiB * fxResorte * vx )
-            +   on(1, ux=0, uy=-vin)
             +   on(2, ux=0, uy=-vin)
             +   on(3, ux=0, uy=-vin)
             +   on(4, ux=0, uy=-vin);
