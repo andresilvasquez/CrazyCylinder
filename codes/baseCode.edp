@@ -27,7 +27,7 @@ real ratio   = h / w; // aspect ratio of the channel
 real mu      = mulabel * 1.0e-3; // dynamic viscosity
 real rhoF    = 1000.0; // fluid density
 real dt      = 0.01; // initial time step
-int  Tmax    = 2; // maximum number of time steps
+int  Tmax    = 500; // maximum number of time steps
 real eps     = 1e-9; // tolerance for penalization terms
 real Vx      = 0; // tranverse cylinder initial velocity
 real g       = 9.77; // gravity acceleration in Bogota
@@ -144,7 +144,7 @@ if (isVtk) {                            // vtk: folder w_vin_mulabel with txt + 
 // natural frequency: zero initial field and no inflow (after the Stokes setup)
 if (isNat) {
     vin = 0;
-    Tmax = 2;
+    Tmax = 100;
     uxStokes = 0; uyStokes = 0; pStokes = 0;
 }
 
@@ -159,7 +159,7 @@ if (!single) {
         else break;
     }
     mStart = found + 1;
-    mEnd   = mStart + 1;
+    mEnd   = mStart + 3;
     if (found > 0)
         cout << "Found " << found << " previous files. "
              << "Starting from m=" << mStart << endl;
